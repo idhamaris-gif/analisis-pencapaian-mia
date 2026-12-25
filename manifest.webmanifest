@@ -1,0 +1,19 @@
+{
+  "name": "Analisis Pencapaian Murid MIA",
+  "short_name": "Analisis MIA",
+  "description": "PWA Analisis Pencapaian Murid e-BRM MIA — SMK Bagan Terap",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B0D14",
+  "theme_color": "#0B0D14",
+  "lang": "ms-MY",
+  "icons": [
+    {
+      "src": "./assets/icons/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

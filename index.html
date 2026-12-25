@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0B0D14" />
+  <title>Analisis Pencapaian Murid MIA · SMK Bagan Terap</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/icons/favicon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./css/tokens.css" />
+  <link rel="stylesheet" href="./css/layout.css" />
+  <link rel="stylesheet" href="./css/table.css" />
+  <link rel="stylesheet" href="./css/print-a4.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header Standalone (automatik disembunyikan apabila berada dalam iframe e-BRM) -->
+    <header class="standalone-header">
+      <div class="brand-block">
+        <img src="./assets/icons/favicon.svg" alt="Ikon MIA" />
+        <div>
+          <h1 class="brand-title">Analisis Pencapaian Murid MIA</h1>
+          <p class="brand-sub">SMK Bagan Terap · Integrasi e-BRM</p>
+        </div>
+      </div>
+      <div class="auth-controls">
+        <span id="authUserLabel" class="status-pill">Menyemak sesi...</span>
+        <button type="button" id="btnGoogleSignIn" class="btn btn-primary">Log Masuk Google</button>
+        <button type="button" id="btnGoogleSignOut" class="btn" hidden>Log Keluar</button>
+      </div>
+    </header>
+
+    <!-- 1 Toolbar Nipis Tunggal (kekal aktif dalam mod iframe e-BRM) -->
+    <nav class="thin-toolbar" aria-label="Bar Kawalan Peperiksaan">
+      <div class="toolbar-group">
+        <strong id="toolbarExamName">Peperiksaan Pertengahan Tahun</strong>
+        <span id="lockStatusPill" class="status-pill" data-state="locked">Admin: Terkunci</span>
+        <button type="button" id="btnToggleLock" class="btn">Buka Kunci (MIA-3341)</button>
+      </div>
+
+      <div class="toolbar-group">
+        <span id="syncStatusPill" class="status-pill" data-state="done">Auto-Sync: Sedia</span>
+        <button type="button" id="btnRetrySync" class="btn btn-danger-outline" hidden>Cuba Semula</button>
+        <button type="button" id="btnOpenAiDrawer" class="btn">Panel AI &amp; GAS</button>
+        <button type="button" id="btnPrintA4" class="btn btn-primary">Cetak PDF 1 A4</button>
+        <button type="button" id="btnExpandIframe" class="btn" hidden>Skrin Penuh</button>
+      </div>
+    </nav>
+
+    <!-- Ruang Kerja Jadual & Ringkasan Tenang -->
+    <main class="workspace-container">
+      <section class="workspace-panel">
+        <div class="kpi-strip">
+          <div class="kpi-cell">
+            <div class="kpi-label">Purata Kelas</div>
+            <div id="kpiAvg" class="kpi-value num">0.00%</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-label">GPMP</div>
+            <div id="kpiGpmp" class="kpi-value num">0.00</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-label">Peratus Lulus</div>
+            <div id="kpiPass" class="kpi-value num">0.0%</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-label">Hadir / Calon</div>
+            <div id="kpiPresent" class="kpi-value num">0/0</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-label">Status Khas</div>
+            <div id="kpiSpecial" class="kpi-value num" style="font-size:13px;margin-top:6px;">TH:0 · PM:0 · PK:0 · KC:0</div>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <div class="action-bar-group">
+            <button type="button" id="btnAddStudent" class="btn btn-light" disabled>+ Tambah Murid</button>
+            <label class="btn btn-light">
+              Import CSV
+              <input type="file" id="csvFileInput" accept=".csv,text/csv" hidden />
+            </label>
+            <button type="button" id="btnOpenMerge" class="btn btn-light" disabled>Merge / Remap Murid</button>
+            <button type="button" id="btnInitExamTab" class="btn btn-light" disabled>Auto-Jana Tab Sheets &amp; Drive</button>
+          </div>
+
+          <div class="action-bar-group">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="chkExcludeTH" checked disabled />
+              Kecualikan TH daripada GPMP &amp; Purata
+            </label>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="score-table">
+            <thead id="scoreTableHead"></thead>
+            <tbody id="scoreTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      Cikgu Idham Aris (SMK Bagan Terap) · MIA
+    </footer>
+  </div>
+
+  <!-- Laci Tindakan AI & Tetapan GAS (di tepi, bukan kad besar tengah skrin) -->
+  <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+  <aside id="aiDrawer" class="ai-drawer" aria-label="Panel Tindakan AI & GAS" hidden>
+    <div class="drawer-header">
+      <strong>Panel AI &amp; Webhook GAS</strong>
+      <button type="button" id="btnCloseDrawer" class="btn">Tutup</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <h3>Sambungan GAS Web App (/exec)</h3>
+        <p>Kunci AI disimpan di PropertiesService GAS. Masukkan URL Web App (/exec) sahaja.</p>
+        <input type="url" id="gasUrlInput" class="dark-input" placeholder="https://script.google.com/macros/s/.../exec" />
+        <input type="password" id="gasSecretInput" class="dark-input" placeholder="WEBHOOK_SECRET (pilihan)" />
+        <button type="button" id="btnSaveGasConfig" class="btn btn-primary">Simpan Tetapan GAS</button>
+      </div>
+
+      <div class="drawer-section">
+        <h3>Ekstrak Gambar / PDF (OCR AI)</h3>
+        <p>Baris kurang jelas ditanda kuning dan markah meragukan ditanda merah untuk semakan manual. Fallback manual aktif serta-merta jika AI gagal.</p>
+        <input type="file" id="ocrFileInput" class="dark-input" accept="image/*,application/pdf" />
+        <div id="ocrNotice" class="inline-notice" hidden></div>
+      </div>
+
+      <div class="drawer-section">
+        <h3>Rumusan OPR &amp; Ulasan AI</h3>
+        <p>Klik butang "Ulasan AI" pada baris murid atau jana rumusan OPR kelas di sini.</p>
+        <button type="button" id="btnGenerateOpr" class="btn">Jana Rumusan OPR Kelas</button>
+        <textarea id="aiOutputBox" class="dark-textarea" placeholder="Hasil ulasan AI atau rumusan OPR akan dipaparkan di sini..."></textarea>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Modal Kunci Admin MIA-3341 -->
+  <div id="pinModal" class="modal-overlay" hidden>
+    <form id="pinForm" class="modal-card">
+      <h2>Buka Kunci Pentadbir</h2>
+      <p style="margin:0;font-size:12.5px;color:var(--text-dark-muted);">
+        Masukkan kod admin (dinormalkan kepada huruf besar + semakan SHA-256) untuk mengedit struktur, markah &amp; Merge/Remap.
+      </p>
+      <input type="password" id="pinInput" class="dark-input" placeholder="Contoh: MIA-3341" autocomplete="off" required />
+      <div id="pinError" class="inline-notice is-error" hidden></div>
+      <div class="modal-actions">
+        <button type="button" id="btnCancelPin" class="btn">Batal</button>
+        <button type="submit" class="btn btn-primary">Sahkan Kod</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal Merge / Remap Murid -->
+  <div id="mergeModal" class="modal-overlay" hidden>
+    <div class="modal-card">
+      <h2>Merge / Remap Identiti Murid</h2>
+      <p id="mergeHints" style="margin:0;font-size:12.5px;color:var(--text-dark-muted);"></p>
+      <label style="font-size:12px;">Murid Sumber (akan digabungkan &amp; dipadam)</label>
+      <select id="mergeSourceSelect" class="dark-input"></select>
+      <label style="font-size:12px;">Murid Sasaran (rekod dikekalkan)</label>
+      <select id="mergeTargetSelect" class="dark-input"></select>
+      <div class="modal-actions">
+        <button type="button" id="btnCancelMerge" class="btn">Batal</button>
+        <button type="button" id="btnConfirmMerge" class="btn btn-primary">Gabung Rekod</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Kanvas Cetak PDF 1 Halaman A4 -->
+  <section id="printSheet" class="print-sheet" aria-label="Pratonton Cetak 1 A4"></section>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

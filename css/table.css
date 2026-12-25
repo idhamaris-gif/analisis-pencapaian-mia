@@ -1,0 +1,148 @@
+.table-scroll {
+  overflow: auto;
+  max-height: 62vh;
+  background: #FFFFFF;
+}
+
+.score-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  color: var(--text-light-primary);
+}
+
+.score-table th,
+.score-table td {
+  padding: 7px 10px;
+  border-right: 1px solid var(--border-light);
+  border-bottom: 1px solid var(--border-light);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.score-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #F1F5F9;
+  color: var(--text-light-secondary);
+  font-weight: 600;
+  font-size: 12px;
+  text-align: left;
+}
+
+/* Sticky lajur nama murid */
+.score-table th.col-sticky,
+.score-table td.col-sticky {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #FFFFFF;
+  min-width: 210px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-right: 1px solid var(--border-strong);
+}
+
+.score-table th.col-sticky {
+  z-index: 3;
+  background: #F1F5F9;
+}
+
+.score-table td.num,
+.score-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-input {
+  width: 68px;
+  padding: 4px 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #FFFFFF;
+  color: var(--text-light-primary);
+}
+
+.score-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.status-select {
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #FFFFFF;
+  color: var(--text-light-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badge-grade {
+  display: inline-block;
+  min-width: 30px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  font-size: 12px;
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral);
+}
+
+.badge-grade.pass {
+  background: var(--status-ok-bg);
+  color: var(--status-ok);
+}
+
+.badge-grade.fail {
+  background: var(--status-err-bg);
+  color: var(--status-err);
+}
+
+/* Baris pratonton OCR AI (kuning = kurang jelas, merah = meragukan/melebihi had) */
+.score-table tr.ocr-yellow td,
+.score-table tr.ocr-yellow td.col-sticky {
+  background: #FFFBEB;
+}
+
+.score-table tr.ocr-red td,
+.score-table tr.ocr-red td.col-sticky {
+  background: #FEF2F2;
+}
+
+.ocr-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.ocr-tag.yellow {
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+}
+
+.ocr-tag.red {
+  background: var(--status-err-bg);
+  color: var(--status-err);
+}
+
+.student-meta {
+  display: block;
+  font-size: 11px;
+  color: var(--text-light-muted);
+  font-family: var(--font-mono);
+}
+
+.row-actions {
+  display: flex;
+  gap: 6px;
+}

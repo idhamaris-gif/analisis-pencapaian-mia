@@ -1,0 +1,894 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Analisis Pencapaian Murid MIA (SMK Bagan Terap)
+// ===============================================================
+//
+// 1. Collection: /users_private/{userId}
+//    Private teacher account profile & PII (strictly owner-only).
+//    Fields:
+//      - uid: string (required, immutable, == userId, 1..128 chars)
+//      - email: string (required, immutable, == verified auth token email on create, 3..254 chars)
+//      - displayName: string (required, 1..120 chars)
+//      - photoURL: string (optional, 0..1024 chars)
+//      - schoolCode: string (optional, 0..30 chars)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 2a. Collection: /app_config/{configId}
+//     Global non-sensitive school configuration readable by signed-in teachers (e.g. configId == 'settings').
+//     Fields:
+//       - schoolName: string (required, 1..150 chars)
+//       - activeYear: string (required, matches ^[0-9]{4}$)
+//       - defaultGradeScaleId: string (required, 1..64 chars)
+//       - masterSpreadsheetId: string (optional, 0..128 chars)
+//       - rekodMuridFolderId: string (optional, 0..128 chars)
+//       - updatedBy: string (required, == request.auth.uid, 1..128 chars)
+//       - updatedAt: timestamp (required)
+//
+// 2b. Collection: /app_config_private/{configId}
+//     Sensitive admin-only configuration (PIN hash & GAS webhook URL; readable/writable by isAdmin() only).
+//     Fields:
+//       - adminPinSha256: string (required, matches ^[a-f0-9]{64}$)
+//       - gasWebhookUrl: string (optional, "" or https:// URL <= 1024 chars)
+//       - updatedBy: string (required, == request.auth.uid, 1..128 chars)
+//       - updatedAt: timestamp (required)
+//
+// 3. Collection: /grade_scales/{scaleId}
+//    Standard & custom grading scales (non-PII school reference data).
+//    Fields:
+//      - scaleId: string (required, immutable, == doc scaleId, 1..64 chars)
+//      - name: string (required, 1..120 chars)
+//      - level: string (required, in ['MENENGAH_RENDAH', 'MENENGAH_ATAS', 'CUSTOM'])
+//      - bands: list<map> (required, 1..12 items; each item validated: grade 1..8 chars, min/max int 0..100 with min<=max, point int 0..9, optional label <= 60 chars)
+//      - isDefault: bool (optional)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedBy: string (required, == request.auth.uid, 1..128 chars)
+//      - updatedAt: timestamp (required)
+//
+// 4. Collection: /students/{studentId}
+//    Cross-year longitudinal student identity registry + Merge/Remap support.
+//    Fields:
+//      - studentId: string (required, immutable, == doc studentId, 1..80 chars)
+//      - canonicalName: string (required, 1..160 chars)
+//      - normalizedName: string (required, 1..160 chars)
+//      - aliases: list<string> (optional, 0..10 items; each item 1..160 chars)
+//      - status: string (required, in ['ACTIVE', 'MERGED', 'TRANSFERRED_OUT', 'GRADUATED'])
+//      - mergedIntoId: string (optional, 0..80 chars, != studentId; if non-empty, target student must exist & share ownerUid)
+//      - cohortStartYear: string (optional, matches ^[0-9]{4}$)
+//      - notes: string (optional, 0..500 chars)
+//      - ownerUid: string (required, immutable, == request.auth.uid or set by isAdmin() on create, 1..128 chars)
+//      - updatedBy: string (optional, == request.auth.uid, 1..128 chars)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 5. Collection: /student_merges/{mergeId}
+//    Immutable audit log for manual Merge/Remap of duplicate/misspelled students.
+//    Fields:
+//      - mergeId: string (required, == doc mergeId, 1..96 chars)
+//      - sourceStudentId: string (required, 1..80 chars; must exist & match ownerUid)
+//      - targetStudentId: string (required, 1..80 chars, != sourceStudentId; must exist & match ownerUid)
+//      - sourceName: string (optional, 0..160 chars)
+//      - targetName: string (optional, 0..160 chars)
+//      - reason: string (required, 1..400 chars)
+//      - affectedYears: list<string> (optional, 0..10 unique items; each matches ^[0-9]{4}$)
+//      - ownerUid: string (required, == request.auth.uid or set by isAdmin() on create, 1..128 chars)
+//      - createdAt: timestamp (required)
+//
+// 6. Collection: /academic_years/{year}
+//    Academic year partition root (year matches ^[0-9]{4}$); controls archive lock via isYearOpen(year).
+//    Fields:
+//      - year: string (required, immutable, == doc year, matches ^[0-9]{4}$)
+//      - label: string (required, 1..100 chars)
+//      - isArchived: bool (required; when true, all subcollections under year are strictly read-only)
+//      - isLockedUi: bool (required)
+//      - spreadsheetId: string (optional, 0..128 chars)
+//      - driveYearFolderId: string (optional, 0..128 chars)
+//      - updatedBy: string (required, == request.auth.uid, 1..128 chars)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 6a. Subcollection: /academic_years/{year}/classes/{classId}
+//     Fields:
+//       - classId: string (required, immutable, == doc classId, 1..64 chars)
+//       - year: string (required, immutable, == year)
+//       - name: string (required, 1..80 chars)
+//       - formLevel: int (required, 1..6)
+//       - status: string (optional, in ['ACTIVE', 'ARCHIVED'])
+//       - driveClassFolderId: string (optional, 0..128 chars)
+//       - studentCount: int (optional, 0..200)
+//       - ownerUid: string (required, immutable, == request.auth.uid or set by isAdmin() on create, 1..128 chars)
+//       - updatedBy: string (optional, == request.auth.uid, 1..128 chars)
+//       - createdAt: timestamp (required, immutable)
+//       - updatedAt: timestamp (required)
+//
+// 6b. Subcollection: /academic_years/{year}/enrollments/{enrollmentId}
+//     Fields:
+//       - enrollmentId: string (required, immutable, == doc enrollmentId, 1..128 chars)
+//       - year: string (required, immutable, == year)
+//       - classId: string (required, 1..64 chars; parent class must exist in year & match ownerUid)
+//       - studentId: string (required, immutable, 1..80 chars; parent student must exist & match ownerUid)
+//       - studentName: string (required, 1..160 chars)
+//       - normalizedName: string (required, 1..160 chars)
+//       - status: string (required, in ['AKTIF', 'PM', 'PK', 'KC'])
+//       - notes: string (optional, 0..400 chars)
+//       - ownerUid: string (required, immutable, == request.auth.uid or set by isAdmin() on create, 1..128 chars)
+//       - updatedBy: string (optional, == request.auth.uid, 1..128 chars)
+//       - createdAt: timestamp (required, immutable)
+//       - updatedAt: timestamp (required)
+//
+// 6c. Subcollection: /academic_years/{year}/exams/{examId}
+//     Fields:
+//       - examId: string (required, immutable, == doc examId, 1..96 chars)
+//       - year: string (required, immutable, == year)
+//       - examCode: string (required, 1..32 chars)
+//       - examTitle: string (required, 1..160 chars)
+//       - classId: string (required, immutable, 1..64 chars; parent class must exist in year & match ownerUid)
+//       - className: string (required, 1..80 chars)
+//       - subjectCode: string (required, 1..24 chars)
+//       - subjectName: string (required, 1..100 chars)
+//       - gradeScaleId: string (required, 1..64 chars; grade scale must exist)
+//       - papers: list<map> (required, 1..6 items; each item validated: paperId K1..K6, name 1..80 chars, maxMarks (0,500], weightPct (0,100])
+//       - specialStatusPolicy: map (required, <= 5 bool keys: excludeTHFromGPMP, excludeTHFromAverage, excludePK, excludeKC, includePM)
+//       - isStructureLocked: bool (required; editable via MIA-3341 unlock while isYearOpen(year))
+//       - sheetTabName: string (optional, 0..95 chars)
+//       - driveExamFolderId: string (optional, 0..128 chars)
+//       - statsSummary: map (optional, strict 10-key schema with bounded int/number stats)
+//       - oprSummary: string (optional, 0..4000 chars)
+//       - ownerUid: string (required, immutable, == request.auth.uid or set by isAdmin() on create, 1..128 chars)
+//       - updatedBy: string (optional, == request.auth.uid, 1..128 chars)
+//       - createdAt: timestamp (required, immutable)
+//       - updatedAt: timestamp (required)
+//
+// 6d. Subcollection: /academic_years/{year}/scores/{scoreId} (also collectionGroup('scores'))
+//     Fields:
+//       - scoreId: string (required, immutable, == doc scoreId, 1..160 chars)
+//       - year: string (required, immutable, == year)
+//       - examId: string (required, immutable, 1..96 chars; parent exam must exist in year & match ownerUid and classId)
+//       - classId: string (required, immutable, 1..64 chars)
+//       - studentId: string (required, immutable, 1..80 chars; parent student must exist & match ownerUid)
+//       - studentName: string (required, 1..160 chars)
+//       - normalizedName: string (required, 1..160 chars)
+//       - attendanceStatus: string (required, in ['HADIR', 'TH', 'PM', 'PK', 'KC'])
+//       - paperScores: map (required, <= 6 keys in K1..K6; each entry validated: raw null|0..500, max (0,500], weighted2dp 0..100, optional status HADIR|TH|PM|PK|KC)
+//       - weightedSum2dp: number (required, 0..100)
+//       - finalRoundedMark: int (required, 0..100)
+//       - grade: string (required, 1..8 chars)
+//       - gradePoint: int (required, -1..9)
+//       - inputSource: string (required, in ['MANUAL', 'CSV_EXCEL', 'AI_OCR'])
+//       - aiConfidenceFlag: string (optional, in ['NONE', 'YELLOW', 'RED'])
+//       - teacherRemark: string (optional, 0..1500 chars)
+//       - aiRemark: string (optional, 0..2000 chars)
+//       - isLocked: bool (optional)
+//       - ownerUid: string (required, immutable, == request.auth.uid or set by isAdmin() on create, 1..128 chars)
+//       - updatedBy: string (optional, == request.auth.uid, 1..128 chars)
+//       - createdAt: timestamp (required, immutable)
+//       - updatedAt: timestamp (required)
+//
+// 6e. Subcollection: /academic_years/{year}/sync_locks/{lockId}
+//     Deterministic lock ID: lockId == year + '_' + classId + '_' + examId
+//     Fields:
+//       - lockId: string (required, immutable, == doc lockId == year + '_' + classId + '_' + examId, 1..180 chars)
+//       - year: string (required, immutable, == year)
+//       - classId: string (required, immutable, 1..64 chars)
+//       - examId: string (required, immutable, 1..96 chars; parent exam must exist in year & match ownerUid and classId)
+//       - state: string (required, in ['IDLE', 'WAITING', 'SYNCING', 'DONE', 'FAILED'])
+//       - leaseExpiresAt: timestamp (optional)
+//       - lastSyncedAt: timestamp (optional)
+//       - lastError: string (optional, 0..500 chars)
+//       - retryCount: int (optional, 0..100)
+//       - ownerUid: string (required, immutable, == request.auth.uid or set by isAdmin() on create, 1..128 chars)
+//       - updatedBy: string (required, == request.auth.uid, 1..128 chars)
+//       - updatedAt: timestamp (required)
+//
+// ===============================================================
+// Principal Access Matrix
+// ===============================================================
+// - /users_private/{userId}               -> get/list/delete: isOwner(userId); create: isOwner(userId) + verified token email match; update: isOwner(userId) (uid, email, createdAt immutable)
+// - /app_config/{configId}                -> get/list: isAuthenticated(); create/update/delete: isAdmin()
+// - /app_config_private/{configId}        -> get/list/create/update/delete: isAdmin()
+// - /grade_scales/{scaleId}               -> get/list: isAuthenticated(); create/update/delete: isAdmin() (scaleId, createdAt immutable)
+// - /students/{studentId}                 -> get: missing || ownerUid || isAdmin(); list: ownerUid || isAdmin(); create: ownerUid == auth.uid || isAdmin(); update: ownerUid || isAdmin() (studentId, ownerUid, createdAt immutable); delete: isAdmin()
+// - /student_merges/{mergeId}             -> get: missing || ownerUid || isAdmin(); list: ownerUid || isAdmin(); create: (ownerUid == auth.uid || isAdmin()) + parent source/target ownership; update: false; delete: isAdmin()
+// - /academic_years/{year}                -> get/list: isAuthenticated(); create/update/delete: isAdmin() (year, createdAt immutable)
+// - /academic_years/{year}/classes/*      -> get: missing || ownerUid || isAdmin(); list: ownerUid || isAdmin(); create: isYearOpen & (ownerUid == auth.uid || isAdmin()); update/delete: isYearOpen & (ownerUid || isAdmin())
+// - /academic_years/{year}/enrollments/*  -> get: missing || ownerUid || isAdmin(); list: ownerUid || isAdmin(); create: isYearOpen & (ownerUid == auth.uid || isAdmin()) & parent class/student match; update: isYearOpen & (ownerUid || isAdmin()) & parent class/student match; delete: isYearOpen & (ownerUid || isAdmin())
+// - /academic_years/{year}/exams/*        -> get: missing || ownerUid || isAdmin(); list: ownerUid || isAdmin(); create: isYearOpen & (ownerUid == auth.uid || isAdmin()) & parent class/scale match; update: isYearOpen & (ownerUid || isAdmin()) & parent class/scale match; delete: isYearOpen & (ownerUid || isAdmin())
+// - /academic_years/{year}/scores/*       -> get (+ collectionGroup): missing || ownerUid || isAdmin(); list (+ collectionGroup): ownerUid || isAdmin(); create: isYearOpen & (ownerUid == auth.uid || isAdmin()) & parent exam/student match; update/delete: isYearOpen & (ownerUid || isAdmin())
+// - /academic_years/{year}/sync_locks/*   -> get: missing || ownerUid || isAdmin(); list: ownerUid || isAdmin(); create: isYearOpen & (ownerUid == auth.uid || isAdmin()) & deterministic lockId & parent exam match; update/delete: isYearOpen & (ownerUid || isAdmin())
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.get('email', '') == 'idham.aris@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
+    }
+
+    // Null-resource safe single-doc get check (allows existence checks on deterministic IDs before creation)
+    function canGetOwnedDocOrMissing() {
+      return isAuthenticated()
+        && (resource == null || resource.data.get('ownerUid', '') == request.auth.uid || isAdmin());
+    }
+
+    // Non-null single-doc update/delete principal check (evaluates owner check first via .get())
+    function isDocOwnerOrAdminWrite() {
+      return isAuthenticated()
+        && resource != null
+        && (resource.data.get('ownerUid', '') == request.auth.uid || isAdmin());
+    }
+
+    // Query-planner-aligned collection/collectionGroup list predicate (evaluates ownerUid first)
+    function isDocOwnerOrAdminList() {
+      return isAuthenticated()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+    }
+
+    function canCreateForOwner(data) {
+      return isAuthenticated()
+        && (data.ownerUid == request.auth.uid || isAdmin());
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data)
+        || request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return (!('uid' in resource.data) && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid))
+        || ('uid' in resource.data && 'uid' in request.resource.data && request.resource.data.uid == resource.data.uid);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidBoundedCount(val, maxVal) {
+      return val is int && val >= 0 && val <= maxVal;
+    }
+
+    function isValidBoundedNumber(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 254
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidHttpsUrl(url, maxLen) {
+      return url is string
+        && url.size() >= 8
+        && url.size() <= maxLen
+        && url.matches("^https://.+");
+    }
+
+    function isYearId(year) {
+      return year is string && year.matches("^[0-9]{4}$");
+    }
+
+    // Uses existsAfter + getAfter so archived years and same-batch year archival/deletion block all writes
+    function isYearOpen(year) {
+      return isYearId(year)
+        && existsAfter(/databases/$(database)/documents/academic_years/$(year))
+        && getAfter(/databases/$(database)/documents/academic_years/$(year)).data.get('isArchived', true) == false;
+    }
+
+    function isValidOptionalUpdatedBy(data) {
+      return !('updatedBy' in data)
+        || (isBoundedString(data.updatedBy, 1, 128) && data.updatedBy == request.auth.uid);
+    }
+
+    // ===============================================================
+    // Nested List & Map Element Validators (All Indices / Keys Bounded)
+    // ===============================================================
+
+    function isValidGradeBand(band) {
+      return band is map
+        && band.keys().hasAll(['grade', 'min', 'max', 'point'])
+        && band.keys().hasOnly(['grade', 'min', 'max', 'point', 'label'])
+        && isBoundedString(band.grade, 1, 8)
+        && band.min is int && band.min >= 0 && band.min <= 100
+        && band.max is int && band.max >= 0 && band.max <= 100
+        && band.min <= band.max
+        && band.point is int && band.point >= 0 && band.point <= 9
+        && (!('label' in band) || isBoundedString(band.label, 0, 60));
+    }
+
+    function isValidGradeBandList(bands) {
+      return bands is list
+        && bands.size() >= 1
+        && bands.size() <= 12
+        && isValidGradeBand(bands[0])
+        && (bands.size() <= 1 || isValidGradeBand(bands[1]))
+        && (bands.size() <= 2 || isValidGradeBand(bands[2]))
+        && (bands.size() <= 3 || isValidGradeBand(bands[3]))
+        && (bands.size() <= 4 || isValidGradeBand(bands[4]))
+        && (bands.size() <= 5 || isValidGradeBand(bands[5]))
+        && (bands.size() <= 6 || isValidGradeBand(bands[6]))
+        && (bands.size() <= 7 || isValidGradeBand(bands[7]))
+        && (bands.size() <= 8 || isValidGradeBand(bands[8]))
+        && (bands.size() <= 9 || isValidGradeBand(bands[9]))
+        && (bands.size() <= 10 || isValidGradeBand(bands[10]))
+        && (bands.size() <= 11 || isValidGradeBand(bands[11]));
+    }
+
+    function isValidAliasesList(aliases) {
+      return aliases is list
+        && aliases.size() <= 10
+        && (aliases.size() <= 0 || isBoundedString(aliases[0], 1, 160))
+        && (aliases.size() <= 1 || isBoundedString(aliases[1], 1, 160))
+        && (aliases.size() <= 2 || isBoundedString(aliases[2], 1, 160))
+        && (aliases.size() <= 3 || isBoundedString(aliases[3], 1, 160))
+        && (aliases.size() <= 4 || isBoundedString(aliases[4], 1, 160))
+        && (aliases.size() <= 5 || isBoundedString(aliases[5], 1, 160))
+        && (aliases.size() <= 6 || isBoundedString(aliases[6], 1, 160))
+        && (aliases.size() <= 7 || isBoundedString(aliases[7], 1, 160))
+        && (aliases.size() <= 8 || isBoundedString(aliases[8], 1, 160))
+        && (aliases.size() <= 9 || isBoundedString(aliases[9], 1, 160));
+    }
+
+    function isValidAffectedYearsList(years) {
+      return years is list
+        && years.size() <= 10
+        && years.toSet().size() == years.size()
+        && (years.size() <= 0 || isYearId(years[0]))
+        && (years.size() <= 1 || isYearId(years[1]))
+        && (years.size() <= 2 || isYearId(years[2]))
+        && (years.size() <= 3 || isYearId(years[3]))
+        && (years.size() <= 4 || isYearId(years[4]))
+        && (years.size() <= 5 || isYearId(years[5]))
+        && (years.size() <= 6 || isYearId(years[6]))
+        && (years.size() <= 7 || isYearId(years[7]))
+        && (years.size() <= 8 || isYearId(years[8]))
+        && (years.size() <= 9 || isYearId(years[9]));
+    }
+
+    function isValidExamPaper(p) {
+      return p is map
+        && p.keys().hasAll(['paperId', 'name', 'maxMarks', 'weightPct'])
+        && p.keys().hasOnly(['paperId', 'name', 'maxMarks', 'weightPct'])
+        && p.paperId in ['K1', 'K2', 'K3', 'K4', 'K5', 'K6']
+        && isBoundedString(p.name, 1, 80)
+        && p.maxMarks is number && p.maxMarks > 0 && p.maxMarks <= 500
+        && p.weightPct is number && p.weightPct > 0 && p.weightPct <= 100;
+    }
+
+    function isValidExamPaperList(papers) {
+      return papers is list
+        && papers.size() >= 1
+        && papers.size() <= 6
+        && isValidExamPaper(papers[0])
+        && (papers.size() <= 1 || isValidExamPaper(papers[1]))
+        && (papers.size() <= 2 || isValidExamPaper(papers[2]))
+        && (papers.size() <= 3 || isValidExamPaper(papers[3]))
+        && (papers.size() <= 4 || isValidExamPaper(papers[4]))
+        && (papers.size() <= 5 || isValidExamPaper(papers[5]));
+    }
+
+    function isValidSpecialStatusPolicy(policy) {
+      return policy is map
+        && policy.size() <= 5
+        && policy.keys().hasOnly(['excludeTHFromGPMP', 'excludeTHFromAverage', 'excludePK', 'excludeKC', 'includePM'])
+        && (!('excludeTHFromGPMP' in policy) || policy.excludeTHFromGPMP is bool)
+        && (!('excludeTHFromAverage' in policy) || policy.excludeTHFromAverage is bool)
+        && (!('excludePK' in policy) || policy.excludePK is bool)
+        && (!('excludeKC' in policy) || policy.excludeKC is bool)
+        && (!('includePM' in policy) || policy.includePM is bool);
+    }
+
+    function isValidStatsSummary(s) {
+      return s is map
+        && s.size() <= 10
+        && s.keys().hasOnly(['candidateCount', 'presentCount', 'thCount', 'pmCount', 'pkCount', 'kcCount', 'gpmp', 'avgScore', 'passCount', 'passPct'])
+        && (!('candidateCount' in s) || isValidBoundedCount(s.candidateCount, 500))
+        && (!('presentCount' in s) || isValidBoundedCount(s.presentCount, 500))
+        && (!('thCount' in s) || isValidBoundedCount(s.thCount, 500))
+        && (!('pmCount' in s) || isValidBoundedCount(s.pmCount, 500))
+        && (!('pkCount' in s) || isValidBoundedCount(s.pkCount, 500))
+        && (!('kcCount' in s) || isValidBoundedCount(s.kcCount, 500))
+        && (!('gpmp' in s) || isValidBoundedNumber(s.gpmp, 0, 9))
+        && (!('avgScore' in s) || isValidBoundedNumber(s.avgScore, 0, 100))
+        && (!('passCount' in s) || isValidBoundedCount(s.passCount, 500))
+        && (!('passPct' in s) || isValidBoundedNumber(s.passPct, 0, 100));
+    }
+
+    function isValidPaperScoreEntry(e) {
+      return e is map
+        && e.keys().hasAll(['raw', 'max', 'weighted2dp'])
+        && e.keys().hasOnly(['raw', 'max', 'weighted2dp', 'status'])
+        && (e.raw == null || isValidBoundedNumber(e.raw, 0, 500))
+        && e.max is number && e.max > 0 && e.max <= 500
+        && isValidBoundedNumber(e.weighted2dp, 0, 100)
+        && (!('status' in e) || e.status in ['HADIR', 'TH', 'PM', 'PK', 'KC']);
+    }
+
+    function isValidPaperScoresMap(ps) {
+      return ps is map
+        && ps.size() <= 6
+        && ps.keys().hasOnly(['K1', 'K2', 'K3', 'K4', 'K5', 'K6'])
+        && (!('K1' in ps) || isValidPaperScoreEntry(ps.K1))
+        && (!('K2' in ps) || isValidPaperScoreEntry(ps.K2))
+        && (!('K3' in ps) || isValidPaperScoreEntry(ps.K3))
+        && (!('K4' in ps) || isValidPaperScoreEntry(ps.K4))
+        && (!('K5' in ps) || isValidPaperScoreEntry(ps.K5))
+        && (!('K6' in ps) || isValidPaperScoreEntry(ps.K6));
+    }
+
+    // ===============================================================
+    // Foreign Parent & Relationship Integrity Validators (existsAfter + getAfter)
+    // ===============================================================
+
+    function isStudentMergedTargetValid(data) {
+      return !('mergedIntoId' in data)
+        || data.mergedIntoId == ""
+        || (existsAfter(/databases/$(database)/documents/students/$(data.mergedIntoId))
+            && getAfter(/databases/$(database)/documents/students/$(data.mergedIntoId)).data.get('ownerUid', '') == data.ownerUid);
+    }
+
+    function isStudentMergeParentsValid(data) {
+      return existsAfter(/databases/$(database)/documents/students/$(data.sourceStudentId))
+        && getAfter(/databases/$(database)/documents/students/$(data.sourceStudentId)).data.get('ownerUid', '') == data.ownerUid
+        && existsAfter(/databases/$(database)/documents/students/$(data.targetStudentId))
+        && getAfter(/databases/$(database)/documents/students/$(data.targetStudentId)).data.get('ownerUid', '') == data.ownerUid;
+    }
+
+    function isEnrollmentParentsValid(year, data) {
+      return existsAfter(/databases/$(database)/documents/academic_years/$(year)/classes/$(data.classId))
+        && getAfter(/databases/$(database)/documents/academic_years/$(year)/classes/$(data.classId)).data.get('ownerUid', '') == data.ownerUid
+        && existsAfter(/databases/$(database)/documents/students/$(data.studentId))
+        && getAfter(/databases/$(database)/documents/students/$(data.studentId)).data.get('ownerUid', '') == data.ownerUid;
+    }
+
+    function isExamParentsValid(year, data) {
+      return existsAfter(/databases/$(database)/documents/academic_years/$(year)/classes/$(data.classId))
+        && getAfter(/databases/$(database)/documents/academic_years/$(year)/classes/$(data.classId)).data.get('ownerUid', '') == data.ownerUid
+        && existsAfter(/databases/$(database)/documents/grade_scales/$(data.gradeScaleId));
+    }
+
+    function isScoreParentsValid(year, data) {
+      return existsAfter(/databases/$(database)/documents/academic_years/$(year)/exams/$(data.examId))
+        && getAfter(/databases/$(database)/documents/academic_years/$(year)/exams/$(data.examId)).data.get('ownerUid', '') == data.ownerUid
+        && getAfter(/databases/$(database)/documents/academic_years/$(year)/exams/$(data.examId)).data.get('classId', '') == data.classId
+        && existsAfter(/databases/$(database)/documents/students/$(data.studentId))
+        && getAfter(/databases/$(database)/documents/students/$(data.studentId)).data.get('ownerUid', '') == data.ownerUid;
+    }
+
+    function isSyncLockParentsValid(year, data) {
+      return existsAfter(/databases/$(database)/documents/academic_years/$(year)/exams/$(data.examId))
+        && getAfter(/databases/$(database)/documents/academic_years/$(year)/exams/$(data.examId)).data.get('ownerUid', '') == data.ownerUid
+        && getAfter(/databases/$(database)/documents/academic_years/$(year)/exams/$(data.examId)).data.get('classId', '') == data.classId;
+    }
+
+    // ===============================================================
+    // Domain Validators (Called on BOTH create and update)
+    // ===============================================================
+
+    function isValidUserPrivate(data, userId) {
+      return hasRequiredFields(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'email', 'displayName', 'photoURL', 'schoolCode', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.uid, 1, 128)
+        && data.uid == userId
+        && isValidEmail(data.email)
+        && isBoundedString(data.displayName, 1, 120)
+        && (!('photoURL' in data) || isBoundedString(data.photoURL, 0, 1024))
+        && (!('schoolCode' in data) || isBoundedString(data.schoolCode, 0, 30))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return hasRequiredFields(['schoolName', 'activeYear', 'defaultGradeScaleId', 'updatedBy', 'updatedAt'])
+        && hasOnlyAllowedFields(['schoolName', 'activeYear', 'defaultGradeScaleId', 'masterSpreadsheetId', 'rekodMuridFolderId', 'updatedBy', 'updatedAt'])
+        && isBoundedString(data.schoolName, 1, 150)
+        && isYearId(data.activeYear)
+        && isBoundedString(data.defaultGradeScaleId, 1, 64)
+        && (!('masterSpreadsheetId' in data) || isBoundedString(data.masterSpreadsheetId, 0, 128))
+        && (!('rekodMuridFolderId' in data) || isBoundedString(data.rekodMuridFolderId, 0, 128))
+        && isBoundedString(data.updatedBy, 1, 128)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfigPrivate(data) {
+      return hasRequiredFields(['adminPinSha256', 'updatedBy', 'updatedAt'])
+        && hasOnlyAllowedFields(['adminPinSha256', 'gasWebhookUrl', 'updatedBy', 'updatedAt'])
+        && data.adminPinSha256 is string
+        && data.adminPinSha256.matches("^[a-f0-9]{64}$")
+        && (!('gasWebhookUrl' in data) || data.gasWebhookUrl == "" || isValidHttpsUrl(data.gasWebhookUrl, 1024))
+        && isBoundedString(data.updatedBy, 1, 128)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGradeScale(data, scaleId) {
+      return hasRequiredFields(['scaleId', 'name', 'level', 'bands', 'createdAt', 'updatedBy', 'updatedAt'])
+        && hasOnlyAllowedFields(['scaleId', 'name', 'level', 'bands', 'isDefault', 'createdAt', 'updatedBy', 'updatedAt'])
+        && isBoundedString(data.scaleId, 1, 64)
+        && data.scaleId == scaleId
+        && isBoundedString(data.name, 1, 120)
+        && data.level in ['MENENGAH_RENDAH', 'MENENGAH_ATAS', 'CUSTOM']
+        && isValidGradeBandList(data.bands)
+        && (!('isDefault' in data) || data.isDefault is bool)
+        && data.createdAt is timestamp
+        && isBoundedString(data.updatedBy, 1, 128)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data, studentId) {
+      return hasRequiredFields(['studentId', 'canonicalName', 'normalizedName', 'status', 'ownerUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['studentId', 'canonicalName', 'normalizedName', 'aliases', 'status', 'mergedIntoId', 'cohortStartYear', 'notes', 'ownerUid', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.studentId, 1, 80)
+        && data.studentId == studentId
+        && isBoundedString(data.canonicalName, 1, 160)
+        && isBoundedString(data.normalizedName, 1, 160)
+        && (!('aliases' in data) || isValidAliasesList(data.aliases))
+        && data.status in ['ACTIVE', 'MERGED', 'TRANSFERRED_OUT', 'GRADUATED']
+        && (!('mergedIntoId' in data) || (isBoundedString(data.mergedIntoId, 0, 80) && data.mergedIntoId != studentId))
+        && (!('cohortStartYear' in data) || isYearId(data.cohortStartYear))
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 500))
+        && isBoundedString(data.ownerUid, 1, 128)
+        && isValidOptionalUpdatedBy(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentMerge(data, mergeId) {
+      return hasRequiredFields(['mergeId', 'sourceStudentId', 'targetStudentId', 'reason', 'ownerUid', 'createdAt'])
+        && hasOnlyAllowedFields(['mergeId', 'sourceStudentId', 'targetStudentId', 'sourceName', 'targetName', 'reason', 'affectedYears', 'ownerUid', 'createdAt'])
+        && isBoundedString(data.mergeId, 1, 96)
+        && data.mergeId == mergeId
+        && isBoundedString(data.sourceStudentId, 1, 80)
+        && isBoundedString(data.targetStudentId, 1, 80)
+        && data.sourceStudentId != data.targetStudentId
+        && (!('sourceName' in data) || isBoundedString(data.sourceName, 0, 160))
+        && (!('targetName' in data) || isBoundedString(data.targetName, 0, 160))
+        && isBoundedString(data.reason, 1, 400)
+        && (!('affectedYears' in data) || isValidAffectedYearsList(data.affectedYears))
+        && isBoundedString(data.ownerUid, 1, 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAcademicYear(data, year) {
+      return hasRequiredFields(['year', 'label', 'isArchived', 'isLockedUi', 'updatedBy', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['year', 'label', 'isArchived', 'isLockedUi', 'spreadsheetId', 'driveYearFolderId', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isYearId(year)
+        && data.year is string
+        && data.year == year
+        && isBoundedString(data.label, 1, 100)
+        && data.isArchived is bool
+        && data.isLockedUi is bool
+        && (!('spreadsheetId' in data) || isBoundedString(data.spreadsheetId, 0, 128))
+        && (!('driveYearFolderId' in data) || isBoundedString(data.driveYearFolderId, 0, 128))
+        && isBoundedString(data.updatedBy, 1, 128)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClass(data, year, classId) {
+      return hasRequiredFields(['classId', 'year', 'name', 'formLevel', 'ownerUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['classId', 'year', 'name', 'formLevel', 'status', 'driveClassFolderId', 'studentCount', 'ownerUid', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.classId, 1, 64)
+        && data.classId == classId
+        && isYearId(data.year)
+        && data.year == year
+        && isBoundedString(data.name, 1, 80)
+        && data.formLevel is int
+        && data.formLevel >= 1
+        && data.formLevel <= 6
+        && (!('status' in data) || data.status in ['ACTIVE', 'ARCHIVED'])
+        && (!('driveClassFolderId' in data) || isBoundedString(data.driveClassFolderId, 0, 128))
+        && (!('studentCount' in data) || isValidBoundedCount(data.studentCount, 200))
+        && isBoundedString(data.ownerUid, 1, 128)
+        && isValidOptionalUpdatedBy(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEnrollment(data, year, enrollmentId) {
+      return hasRequiredFields(['enrollmentId', 'year', 'classId', 'studentId', 'studentName', 'normalizedName', 'status', 'ownerUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['enrollmentId', 'year', 'classId', 'studentId', 'studentName', 'normalizedName', 'status', 'notes', 'ownerUid', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.enrollmentId, 1, 128)
+        && data.enrollmentId == enrollmentId
+        && isYearId(data.year)
+        && data.year == year
+        && isBoundedString(data.classId, 1, 64)
+        && isBoundedString(data.studentId, 1, 80)
+        && isBoundedString(data.studentName, 1, 160)
+        && isBoundedString(data.normalizedName, 1, 160)
+        && data.status in ['AKTIF', 'PM', 'PK', 'KC']
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 400))
+        && isBoundedString(data.ownerUid, 1, 128)
+        && isValidOptionalUpdatedBy(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExam(data, year, examId) {
+      return hasRequiredFields(['examId', 'year', 'examCode', 'examTitle', 'classId', 'className', 'subjectCode', 'subjectName', 'gradeScaleId', 'papers', 'specialStatusPolicy', 'isStructureLocked', 'ownerUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['examId', 'year', 'examCode', 'examTitle', 'classId', 'className', 'subjectCode', 'subjectName', 'gradeScaleId', 'papers', 'specialStatusPolicy', 'isStructureLocked', 'sheetTabName', 'driveExamFolderId', 'statsSummary', 'oprSummary', 'ownerUid', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.examId, 1, 96)
+        && data.examId == examId
+        && isYearId(data.year)
+        && data.year == year
+        && isBoundedString(data.examCode, 1, 32)
+        && isBoundedString(data.examTitle, 1, 160)
+        && isBoundedString(data.classId, 1, 64)
+        && isBoundedString(data.className, 1, 80)
+        && isBoundedString(data.subjectCode, 1, 24)
+        && isBoundedString(data.subjectName, 1, 100)
+        && isBoundedString(data.gradeScaleId, 1, 64)
+        && isValidExamPaperList(data.papers)
+        && isValidSpecialStatusPolicy(data.specialStatusPolicy)
+        && data.isStructureLocked is bool
+        && (!('sheetTabName' in data) || isBoundedString(data.sheetTabName, 0, 95))
+        && (!('driveExamFolderId' in data) || isBoundedString(data.driveExamFolderId, 0, 128))
+        && (!('statsSummary' in data) || isValidStatsSummary(data.statsSummary))
+        && (!('oprSummary' in data) || isBoundedString(data.oprSummary, 0, 4000))
+        && isBoundedString(data.ownerUid, 1, 128)
+        && isValidOptionalUpdatedBy(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScore(data, year, scoreId) {
+      return hasRequiredFields(['scoreId', 'year', 'examId', 'classId', 'studentId', 'studentName', 'normalizedName', 'attendanceStatus', 'paperScores', 'weightedSum2dp', 'finalRoundedMark', 'grade', 'gradePoint', 'inputSource', 'ownerUid', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['scoreId', 'year', 'examId', 'classId', 'studentId', 'studentName', 'normalizedName', 'attendanceStatus', 'paperScores', 'weightedSum2dp', 'finalRoundedMark', 'grade', 'gradePoint', 'inputSource', 'aiConfidenceFlag', 'teacherRemark', 'aiRemark', 'isLocked', 'ownerUid', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.scoreId, 1, 160)
+        && data.scoreId == scoreId
+        && isYearId(data.year)
+        && data.year == year
+        && isBoundedString(data.examId, 1, 96)
+        && isBoundedString(data.classId, 1, 64)
+        && isBoundedString(data.studentId, 1, 80)
+        && isBoundedString(data.studentName, 1, 160)
+        && isBoundedString(data.normalizedName, 1, 160)
+        && data.attendanceStatus in ['HADIR', 'TH', 'PM', 'PK', 'KC']
+        && isValidPaperScoresMap(data.paperScores)
+        && isValidBoundedNumber(data.weightedSum2dp, 0, 100)
+        && data.finalRoundedMark is int
+        && data.finalRoundedMark >= 0
+        && data.finalRoundedMark <= 100
+        && isBoundedString(data.grade, 1, 8)
+        && data.gradePoint is int
+        && data.gradePoint >= -1
+        && data.gradePoint <= 9
+        && data.inputSource in ['MANUAL', 'CSV_EXCEL', 'AI_OCR']
+        && (!('aiConfidenceFlag' in data) || data.aiConfidenceFlag in ['NONE', 'YELLOW', 'RED'])
+        && (!('teacherRemark' in data) || isBoundedString(data.teacherRemark, 0, 1500))
+        && (!('aiRemark' in data) || isBoundedString(data.aiRemark, 0, 2000))
+        && (!('isLocked' in data) || data.isLocked is bool)
+        && isBoundedString(data.ownerUid, 1, 128)
+        && isValidOptionalUpdatedBy(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncLock(data, year, lockId) {
+      return hasRequiredFields(['lockId', 'year', 'classId', 'examId', 'state', 'ownerUid', 'updatedBy', 'updatedAt'])
+        && hasOnlyAllowedFields(['lockId', 'year', 'classId', 'examId', 'state', 'leaseExpiresAt', 'lastSyncedAt', 'lastError', 'retryCount', 'ownerUid', 'updatedBy', 'updatedAt'])
+        && isBoundedString(data.lockId, 1, 180)
+        && data.lockId == lockId
+        && isYearId(data.year)
+        && data.year == year
+        && isBoundedString(data.classId, 1, 64)
+        && isBoundedString(data.examId, 1, 96)
+        && lockId == year + '_' + data.classId + '_' + data.examId
+        && data.state in ['IDLE', 'WAITING', 'SYNCING', 'DONE', 'FAILED']
+        && (!('leaseExpiresAt' in data) || data.leaseExpiresAt is timestamp)
+        && (!('lastSyncedAt' in data) || data.lastSyncedAt is timestamp)
+        && (!('lastError' in data) || isBoundedString(data.lastError, 0, 500))
+        && (!('retryCount' in data) || isValidBoundedCount(data.retryCount, 100))
+        && isBoundedString(data.ownerUid, 1, 128)
+        && isBoundedString(data.updatedBy, 1, 128)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Match Rules
+    // ===============================================================
+
+    // 1. Private teacher account settings & PII (strictly owner-only)
+    match /users_private/{userId} {
+      allow get, list, delete: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && uidUnchanged()
+        && request.auth.token.get('email_verified', false) == true
+        && request.resource.data.email == request.auth.token.get('email', '')
+        && isValidUserPrivate(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && uidNotModified()
+        && isValidUserPrivate(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['uid', 'email', 'createdAt']);
+    }
+
+    // 2a. Global non-sensitive school configuration (readable by signed-in teachers)
+    match /app_config/{configId} {
+      allow get, list: if isAuthenticated();
+      allow create, update: if isAdmin()
+        && isBoundedString(configId, 1, 64)
+        && isValidAppConfig(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 2b. Sensitive admin-only configuration (PIN hash & GAS webhook URL)
+    match /app_config_private/{configId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isBoundedString(configId, 1, 64)
+        && isValidAppConfigPrivate(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 3. Standard & custom grading scales (non-PII school reference data)
+    match /grade_scales/{scaleId} {
+      allow get, list: if isAuthenticated();
+      allow create: if isAdmin()
+        && isValidGradeScale(request.resource.data, scaleId);
+      allow update: if isAdmin()
+        && isValidGradeScale(request.resource.data, scaleId)
+        && areImmutableFieldsUnchanged(['scaleId', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    // 4. Cross-year longitudinal student identity registry
+    match /students/{studentId} {
+      allow get: if canGetOwnedDocOrMissing();
+      allow list: if isDocOwnerOrAdminList();
+      allow create: if canCreateForOwner(request.resource.data)
+        && isValidStudent(request.resource.data, studentId)
+        && isStudentMergedTargetValid(request.resource.data);
+      allow update: if isDocOwnerOrAdminWrite()
+        && isValidStudent(request.resource.data, studentId)
+        && areImmutableFieldsUnchanged(['studentId', 'ownerUid', 'createdAt'])
+        && isStudentMergedTargetValid(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 5. Immutable audit log for manual student Merge/Remap operations
+    match /student_merges/{mergeId} {
+      allow get: if canGetOwnedDocOrMissing();
+      allow list: if isDocOwnerOrAdminList();
+      allow create: if canCreateForOwner(request.resource.data)
+        && isValidStudentMerge(request.resource.data, mergeId)
+        && isStudentMergeParentsValid(request.resource.data);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // 6. Academic year partition root & archive lock controller
+    match /academic_years/{year} {
+      allow get, list: if isAuthenticated();
+      allow create: if isAdmin()
+        && isValidAcademicYear(request.resource.data, year);
+      allow update: if isAdmin()
+        && isValidAcademicYear(request.resource.data, year)
+        && areImmutableFieldsUnchanged(['year', 'createdAt']);
+      allow delete: if isAdmin();
+
+      // 6a. Classes within an open academic year
+      match /classes/{classId} {
+        allow get: if canGetOwnedDocOrMissing();
+        allow list: if isDocOwnerOrAdminList();
+        allow create: if canCreateForOwner(request.resource.data)
+          && isYearOpen(year)
+          && isValidClass(request.resource.data, year, classId);
+        allow update: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year)
+          && isValidClass(request.resource.data, year, classId)
+          && areImmutableFieldsUnchanged(['classId', 'year', 'ownerUid', 'createdAt']);
+        allow delete: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year);
+      }
+
+      // 6b. Class enrollments within an open academic year
+      match /enrollments/{enrollmentId} {
+        allow get: if canGetOwnedDocOrMissing();
+        allow list: if isDocOwnerOrAdminList();
+        allow create: if canCreateForOwner(request.resource.data)
+          && isYearOpen(year)
+          && isValidEnrollment(request.resource.data, year, enrollmentId)
+          && isEnrollmentParentsValid(year, request.resource.data);
+        allow update: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year)
+          && isValidEnrollment(request.resource.data, year, enrollmentId)
+          && areImmutableFieldsUnchanged(['enrollmentId', 'year', 'studentId', 'ownerUid', 'createdAt'])
+          && isEnrollmentParentsValid(year, request.resource.data);
+        allow delete: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year);
+      }
+
+      // 6c. Exams & paper structure within an open academic year
+      match /exams/{examId} {
+        allow get: if canGetOwnedDocOrMissing();
+        allow list: if isDocOwnerOrAdminList();
+        allow create: if canCreateForOwner(request.resource.data)
+          && isYearOpen(year)
+          && isValidExam(request.resource.data, year, examId)
+          && isExamParentsValid(year, request.resource.data);
+        allow update: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year)
+          && isValidExam(request.resource.data, year, examId)
+          && areImmutableFieldsUnchanged(['examId', 'year', 'classId', 'ownerUid', 'createdAt'])
+          && isExamParentsValid(year, request.resource.data);
+        allow delete: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year);
+      }
+
+      // 6d. Student exam scores within an open academic year
+      match /scores/{scoreId} {
+        allow get: if canGetOwnedDocOrMissing();
+        allow list: if isDocOwnerOrAdminList();
+        allow create: if canCreateForOwner(request.resource.data)
+          && isYearOpen(year)
+          && isValidScore(request.resource.data, year, scoreId)
+          && isScoreParentsValid(year, request.resource.data);
+        allow update: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year)
+          && isValidScore(request.resource.data, year, scoreId)
+          && areImmutableFieldsUnchanged(['scoreId', 'year', 'examId', 'classId', 'studentId', 'ownerUid', 'createdAt']);
+        allow delete: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year);
+      }
+
+      // 6e. Per-(year, classId, examId) deterministic Google Sheets sync debounce locks
+      match /sync_locks/{lockId} {
+        allow get: if canGetOwnedDocOrMissing();
+        allow list: if isDocOwnerOrAdminList();
+        allow create: if canCreateForOwner(request.resource.data)
+          && isYearOpen(year)
+          && isValidSyncLock(request.resource.data, year, lockId)
+          && isSyncLockParentsValid(year, request.resource.data);
+        allow update: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year)
+          && isValidSyncLock(request.resource.data, year, lockId)
+          && areImmutableFieldsUnchanged(['lockId', 'year', 'classId', 'examId', 'ownerUid'])
+          && isSyncLockParentsValid(year, request.resource.data);
+        allow delete: if isDocOwnerOrAdminWrite()
+          && isYearOpen(year);
+      }
+    }
+
+    // Collection-group read support for cross-year longitudinal student progress queries
+    match /{path=**}/scores/{scoreId} {
+      allow get: if canGetOwnedDocOrMissing();
+      allow list: if isDocOwnerOrAdminList();
+    }
+
+    // Default deny for all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

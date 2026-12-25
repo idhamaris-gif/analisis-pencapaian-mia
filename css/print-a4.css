@@ -1,0 +1,133 @@
+/* Pratonton & cetakan PDF 1 halaman A4 tepat */
+.print-sheet {
+  display: none;
+  background: #FFFFFF;
+  color: #0F172A;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    margin: 0;
+    padding: 0;
+  }
+
+  .app-shell,
+  .ai-drawer,
+  .drawer-backdrop,
+  .modal-overlay {
+    display: none !important;
+  }
+
+  .print-sheet {
+    display: flex !important;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 274mm;
+    max-height: 276mm;
+    overflow: hidden;
+    font-size: 11pt;
+    line-height: 1.35;
+  }
+
+  .print-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+.print-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  border-bottom: 1.5px solid #0F172A;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+}
+
+.print-header h1 {
+  margin: 0;
+  font-size: 14pt;
+}
+
+.print-header p {
+  margin: 2px 0 0;
+  font-size: 9.5pt;
+  color: #334155;
+}
+
+.print-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  border: 1px solid #CBD5E1;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  font-size: 9.5pt;
+}
+
+.print-meta-grid strong {
+  display: block;
+  font-size: 8pt;
+  text-transform: uppercase;
+  color: #475569;
+}
+
+.print-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+  font-size: 9.5pt;
+}
+
+.print-table th,
+.print-table td {
+  border: 1px solid #CBD5E1;
+  padding: 5px 8px;
+}
+
+.print-table th {
+  background: #F1F5F9;
+  text-align: left;
+}
+
+.print-table td.num,
+.print-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.print-chart-box {
+  border: 1px solid #CBD5E1;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+
+.print-chart-box h3,
+.print-remark-box h3 {
+  margin: 0 0 6px;
+  font-size: 10pt;
+}
+
+.print-remark-box {
+  border: 1px solid #CBD5E1;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  font-size: 9.5pt;
+}
+
+.print-footer {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid #CBD5E1;
+  padding-top: 6px;
+  font-size: 8.5pt;
+  color: #475569;
+}

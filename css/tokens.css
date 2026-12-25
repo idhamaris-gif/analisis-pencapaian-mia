@@ -1,0 +1,84 @@
+:root {
+  /* Bingkai luar gelap pekat selari e-BRM MIA */
+  --bg-shell: #0B0D14;
+  --bg-surface: #11131D;
+  --bg-elevated: #171A27;
+  --bg-workspace: #F8FAFC;
+  --bg-card: #FFFFFF;
+
+  /* Garisan grid halus 1px */
+  --border-dark: #23283A;
+  --border-light: #E2E8F0;
+  --border-strong: #CBD5E1;
+
+  /* Teks */
+  --text-dark-primary: #F1F5F9;
+  --text-dark-muted: #94A3B8;
+  --text-light-primary: #0F172A;
+  --text-light-secondary: #475569;
+  --text-light-muted: #64748B;
+
+  /* Aksen terkawal (tiada glow/gradient berlebihan) */
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-soft: #EFF6FF;
+
+  /* Warna status terkawal */
+  --status-ok: #15803D;
+  --status-ok-bg: #DCFCE7;
+  --status-warn: #B45309;
+  --status-warn-bg: #FEF3C7;
+  --status-err: #B91C1C;
+  --status-err-bg: #FEE2E2;
+  --status-neutral: #475569;
+  --status-neutral-bg: #F1F5F9;
+
+  /* Tipografi */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-shell);
+  color: var(--text-dark-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.num,
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
